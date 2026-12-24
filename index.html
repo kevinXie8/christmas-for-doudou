@@ -293,6 +293,11 @@ body.hud-hidden .hud-layer {
   margin: 0 4px;
 }
 
+.greeting-stage.ritual-hide {
+  opacity: 0 !important;
+  filter: blur(8px) !important;
+  transition: opacity 0.7s ease, filter 0.7s ease !important;
+}
 .letter-stage.ritual-hide {
   opacity: 0 !important;
   filter: blur(8px) !important;
@@ -1442,7 +1447,7 @@ window.AstralShaders = (function () {
       float invW = 1.0 / max(clip.w, 0.25);
       float projSize = aSize * uResolution.y * 0.85 * invW * sizeScale;
 
-      float maxPt = (aType > 5.5 && aType < 6.5) ? 230.0 * uPixelRatio : 78.0 * uPixelRatio;
+      float maxPt = ((aType > 5.5 && aType < 6.5) || aType > 10.5) ? 230.0 * uPixelRatio : 78.0 * uPixelRatio;
       gl_PointSize = clamp(projSize, 1.15 * uPixelRatio, maxPt);
 
       vColor = vec4(aColor.rgb, aColor.a * alphaScale);
@@ -1616,7 +1621,7 @@ window.AstralShaders = (function () {
         alpha = (dropMask * 0.52 + dropEdge + thread + dewCore + aura) * edgeMask;
         col = col * (0.86 + dropMask * 0.45 + dropEdge * 0.55) + vec3(1.25, 1.30, 1.42) * (dewCore * 0.62 + dropEdge * 0.30);
 
-      } else {
+      } else if (vType < 10.5) {
         // Type 10: Delicate Miniature Crystal-Cut Heart Gem (♡)
         vec2 q = vec2(p.x, -p.y) * 1.42;
         q.y += 0.14;
@@ -1631,6 +1636,10 @@ window.AstralShaders = (function () {
         float aura = exp(-r * 3.5) * 0.26;
         alpha = (heartBody + heartRim + spec + aura) * edgeMask;
         col = col * (0.90 + heartBody * 0.5 + heartRim * 0.55) + vec3(1.30, 1.15, 1.25) * (spec * 0.6 + heartRim * 0.25);
+      } else {
+        // Type 11: Pure Soft Nebula Veil (continuous volumetric light, zero hard core)
+        float veil = exp(-r2 * 4.4) * smoothstep(1.0, 0.2, r);
+        alpha = veil * 0.92;
       }
 
       if (vReflectMask > 0.5) {
@@ -1754,9 +1763,24 @@ window.AstralShaders = (function () {
     }
   `;
 
+  const FLAT_VS = `#version 300 es
+    layout(location = 0) in vec3 aPos;
+    uniform mat4 uViewProj;
+    void main() { gl_Position = uViewProj * vec4(aPos, 1.0); }
+  `;
+
+  const FLAT_FS = `#version 300 es
+    precision highp float;
+    uniform vec4 uColor;
+    out vec4 fragColor;
+    void main() { fragColor = uColor; }
+  `;
+
   return {
     QUAD_VS,
     SKY_LAKE_FS,
+    FLAT_VS,
+    FLAT_FS,
     PARTICLE_VS,
     PARTICLE_FS,
     BRIGHT_PASS_FS,
@@ -2140,7 +2164,7 @@ window.AstralAudio = (function () {
     }
 
     // Soft pentatonic bell chime per blessing phrase (varies key color each phrase)
-    playBlessingChime(variant = 0) {
+    playBlessingChime(variant = 0, soft = false) {
       this.init();
       if (!this.ctx) return;
       if (!this.enabled) {
@@ -2148,6 +2172,15 @@ window.AstralAudio = (function () {
       }
       if (!this.ctx) return;
       const now = this.ctx.currentTime;
+      if (soft) {
+        const scales = [[523.25, 659.25, 880.0], [587.33, 783.99, 1046.5], [659.25, 880.0, 1174.66]];
+        const sc = scales[variant % scales.length];
+        this._playMusicBoxTine(sc[0], now + 0.05, 0.09, 3.4, -0.25);
+        this._playMusicBoxTine(sc[1], now + 0.55, 0.075, 3.6, 0.2);
+        this._playMusicBoxTine(sc[2], now + 1.15, 0.065, 4.0, 0.0);
+        try { this._playWinterPad(['C3', 'G3'], now + 0.1, 4.6); } catch (_) {}
+        return;
+      }
       const scales = [
         [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50],
         [659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51],
@@ -2466,45 +2499,30 @@ window.AstralEngine = (function () {
     ctx.restore();
   }
 
-  function drawRitualManta(ctx, w, h) {
-    ctx.save();
-    ctx.translate(w / 2, h * 0.4);
-    ctx.beginPath();
-    ctx.moveTo(0, -56);
-    ctx.bezierCurveTo(-22, -72, -46, -62, -74, -52);
-    ctx.bezierCurveTo(-126, -34, -162, -4, -164, 26);
-    ctx.bezierCurveTo(-160, 46, -118, 40, -84, 44);
-    ctx.bezierCurveTo(-58, 48, -36, 56, -18, 58);
-    ctx.quadraticCurveTo(-10, 86, 0, 102);
-    ctx.quadraticCurveTo(10, 86, 18, 58);
-    ctx.bezierCurveTo(36, 56, 58, 48, 84, 44);
-    ctx.bezierCurveTo(118, 40, 160, 46, 164, 26);
-    ctx.bezierCurveTo(162, -4, 126, -34, 74, -52);
-    ctx.bezierCurveTo(46, -62, 22, -72, 0, -56);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawRitualButterfly(ctx, w, h) {
+function drawRitualButterfly(ctx, w, h) {
+    // Graceful wide-open butterfly: broad forewings, rounded lower wings, delicate body
     ctx.save();
     ctx.translate(w / 2, h / 2);
+    ctx.fillStyle = '#ffffff';
     for (const side of [-1, 1]) {
+      // Upper forewing - wide sweeping span
       ctx.beginPath();
-      ctx.moveTo(0, -8);
-      ctx.bezierCurveTo(side * 18, -54, side * 54, -52, side * 50, -18);
-      ctx.bezierCurveTo(side * 46, -2, side * 20, 2, 0, 2);
+      ctx.moveTo(side * 4, -6);
+      ctx.bezierCurveTo(side * 20, -56, side * 72, -64, side * 88, -34);
+      ctx.bezierCurveTo(side * 96, -14, side * 64, 4, side * 6, 4);
       ctx.closePath();
       ctx.fill();
+      // Lower hindwing - rounded smaller wing
       ctx.beginPath();
-      ctx.moveTo(0, 2);
-      ctx.bezierCurveTo(side * 34, 0, side * 38, 32, side * 16, 36);
-      ctx.bezierCurveTo(side * 6, 34, side * 2, 18, 0, 2);
+      ctx.moveTo(side * 5, 4);
+      ctx.bezierCurveTo(side * 54, 2, side * 62, 40, side * 36, 50);
+      ctx.bezierCurveTo(side * 18, 56, side * 4, 30, side * 5, 4);
       ctx.closePath();
       ctx.fill();
     }
+    // Slender body
     ctx.beginPath();
-    ctx.ellipse(0, 0, 4.5, 30, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 2, 3.6, 30, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -2571,11 +2589,13 @@ window.AstralEngine = (function () {
       this.blessItem = null;
       this.blessQueue = [];
       this.blessPhraseIndex = 0;
+      this.blessCursor = 0;
+      this.blessChain = false;
       this.rebirthRitual = null;
       this.blessSampleCache = {};
       this.wingTemplate = null;
       this.butterflyTemplate = null;
-      this.mantaTemplate = null;
+      this._kunCloud = null; this._pengCloud = null;
       this.shootingStars = [];
       this.cursorTrails = [];
       this.shockwaveSparks = [];
@@ -2585,7 +2605,7 @@ window.AstralEngine = (function () {
       // Particle buffer layout: 10 floats per particle
       // [x, y, z, r, g, b, a, size, type, phase]
       this.STRIDE_FLOATS = 10;
-      this.MAX_PARTICLES = 64000;
+      this.MAX_PARTICLES = 160000;
       this.vertexData = new Float32Array(this.MAX_PARTICLES * this.STRIDE_FLOATS);
 
       this._initGL();
@@ -3504,42 +3524,64 @@ window.AstralEngine = (function () {
         const leftPos = rayPoint(W * 0.11, my, 11.5);
         const rightPos = rayPoint(W * 0.89, my, 11.5);
         spots.push({ kind: 'bless', sx: W * 0.11, sy: my, rPx: 38, wx: leftPos[0], wy: leftPos[1], wz: leftPos[2], ringPx: 24, D: 11.5 });
-        spots.push({ kind: 'rebirth', sx: W * 0.89, sy: my, rPx: 38, wx: rightPos[0], wy: rightPos[1], wz: rightPos[2], ringPx: 24, D: 11.5, rebirthColor: true });
         if (!letterVis) {
           const cp = this._worldToScreen(0, 7.32, 0);
           const hp = this._worldToScreen(5.05, 5.45, -2.55);
           if (cp) spots.push({ kind: 'bless', sx: cp.x, sy: cp.y, rPx: 40 });
-          if (hp) spots.push({ kind: 'rebirth', sx: hp.x, sy: hp.y, rPx: 58 });
         }
       } else {
         const cp = this._worldToScreen(0, 7.32, 0);
         const hp = this._worldToScreen(5.05, 5.45, -2.55);
+        // Place two delicate star-dust ring markers floating beside the tree crown
         if (cp) spots.push({ kind: 'bless', sx: cp.x, sy: cp.y, rPx: 46 });
-        if (hp) spots.push({ kind: 'rebirth', sx: hp.x, sy: hp.y, rPx: 68 });
       }
       return { spots, mobile };
     }
 
     playBlessings(customWords) {
-      const words = (Array.isArray(customWords) && customWords.length ? customWords : ['天天开心', '皆如所愿', '平安喜乐', '万事顺遂', '未来可期'])
-        .map(w => String(w || '').trim()).filter(Boolean).slice(0, 8);
-      if (!words.length) return false;
-      this.blessQueue = words.slice();
-      this.blessPhraseIndex = 0;
-      this.blessItem = null;
-      this._startNextBlessing();
+      // Rebirth finale (or explicit array) chains in sequence; normal tap whispers ONE line and stops.
+      if (Array.isArray(customWords) && customWords.length) {
+        const words = customWords.map(w => String(w || '').trim()).filter(Boolean).slice(0, 8);
+        if (!words.length) return false;
+        this.blessChain = true;
+        this.blessQueue = words.slice();
+        this.blessPhraseIndex = 0;
+        this.blessItem = null;
+        this._startNextBlessing();
+        return true;
+      }
+      const wishes = [
+        '今晚的星光\n分你一半',
+        '不用急着勇敢\n好好休息',
+        '等你好了\n一起去云野看日落',
+        '愿你被这世界的\n温柔接住',
+        '平安回来\n就是最大的心愿'
+      ];
+      const idx = (this.blessCursor || 0) % wishes.length;
+      this.blessCursor = (this.blessCursor || 0) + 1;
+      this.blessChain = false;
+      this.blessQueue = [];
+      this._beginBlessItem(wishes[idx], 2.0, 4.6, 2.8, true);
       return true;
     }
 
+    _beginBlessItem(text, inDur, holdDur, outDur, soft) {
+      const points = this._sampleBlessingWord(text);
+      this.blessItem = {
+        text,
+        points,
+        el: 0,
+        inDur,
+        holdDur,
+        outDur,
+        soft: !!soft
+      };
+      window.dispatchEvent(new CustomEvent('astral-ritual-sound', { detail: { kind: 'bless-chime', variant: this.blessPhraseIndex, soft: !!soft } }));
+      this.blessPhraseIndex++;
+    }
+
     startRebirth() {
-      if (this.rebirthRitual && this.rebirthRitual.el < 20) return false;
-      if (!this.ignited) {
-        this.ignited = true;
-        this.seqTime = Math.max(this.seqTime, 12);
-      }
-      this.rebirthRitual = { el: 0, firedWings: false, firedBurst: false, firedWords: false };
-      window.dispatchEvent(new CustomEvent('astral-ritual-sound', { detail: { kind: 'rebirth-start' } }));
-      return true;
+      return false; // rebirth easter egg retired
     }
 
     _startNextBlessing() {
@@ -3548,17 +3590,7 @@ window.AstralEngine = (function () {
         return;
       }
       const text = this.blessQueue.shift();
-      const points = this._sampleBlessingWord(text);
-      this.blessItem = {
-        text,
-        points,
-        el: 0,
-        inDur: 1.4,
-        holdDur: 2.35,
-        outDur: 1.95
-      };
-      window.dispatchEvent(new CustomEvent('astral-ritual-sound', { detail: { kind: 'bless-chime', variant: this.blessPhraseIndex } }));
-      this.blessPhraseIndex++;
+      this._beginBlessItem(text, 1.8, 3.6, 2.4, false);
     }
 
     _sampleShapeTemplate(key, w, h, step, drawFn) {
@@ -3576,7 +3608,7 @@ window.AstralEngine = (function () {
       const raw = [];
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
-          const a = img[(y * w + x) * 4 + 3];
+          const a = img[((y | 0) * w + (x | 0)) * 4 + 3];
           if (a > 115) {
             raw.push([x, y]);
             if (x < minX) minX = x; if (x > maxX) maxX = x;
@@ -3612,29 +3644,47 @@ window.AstralEngine = (function () {
     }
 
     _sampleBlessingWord(text) {
-      this.blessSampleCache = {}; // re-sample with current viewport metrics
-      const key = 'w_' + text;
-      const offW = 680, offH = 200;
-      return this._sampleShapeTemplate('tmpBlessingPts', offW, offH, 4, (ctx, w, h) => {
-        let fs = 126;
+      // Cache per unique phrase key (fixes old bug where all phrases reused first phrase's glyph buffer)
+      const key = 'blessGlyphV3_' + text;
+      const offW = 1200, offH = 300;
+      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+      return this._sampleShapeTemplate(key, offW, offH, 2, (ctx, w, h) => {
+        let fs = 104;
+        const fam = '"Noto Serif SC", "Songti SC", "STSong", "SimSun", serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const fam = '"Noto Serif SC", "Songti SC", "STSong", "KaiTi", "STKaiti", "SimSun", serif';
-        ctx.font = `700 ${fs}px ${fam}`;
-        while (ctx.measureText(text).width > w - 70 && fs > 48) {
-          fs -= 4;
-          ctx.font = `700 ${fs}px ${fam}`;
+        const tracking = () => fs * 0.2;
+        const lineWidth = (line) => {
+          let tw = 0;
+          for (const ch of line) tw += ctx.measureText(ch).width;
+          return tw + tracking() * Math.max(0, line.length - 1);
+        };
+        while (lines.some(l => lineWidth(l) > w - 140) && fs > 40) {
+          fs -= 2;
+          ctx.font = `400 ${fs}px ${fam}`;
         }
-        ctx.fillText(text, w / 2, h / 2 + 4);
-      }).map(p => ({ ...p }));
+        ctx.font = `400 ${fs}px ${fam}`;
+        const lineGap = fs * 1.48;
+        const y0 = h / 2 - ((lines.length - 1) * lineGap) / 2;
+        lines.forEach((line, li) => {
+          const totalW = lineWidth(line);
+          let x = w / 2 - totalW / 2;
+          for (const ch of line) {
+            const cw = ctx.measureText(ch).width;
+            ctx.fillText(ch, x + cw / 2, y0 + li * lineGap);
+            x += cw + tracking();
+          }
+        });
+      });
     }
 
     _updateRituals(dt) {
       if (this.blessItem) {
         this.blessItem.el += dt;
         const total = this.blessItem.inDur + this.blessItem.holdDur + this.blessItem.outDur;
-        if (this.blessItem.el >= total - 0.32) {
-          this._startNextBlessing();
+        if (this.blessItem.el >= total - (this.blessChain ? 0.32 : 0)) {
+          if (this.blessChain) this._startNextBlessing();
+          else this.blessItem = null;
         }
       }
       if (this.rebirthRitual) {
@@ -3644,16 +3694,16 @@ window.AstralEngine = (function () {
           rb.firedWings = true;
           window.dispatchEvent(new CustomEvent('astral-ritual-sound', { detail: { kind: 'rebirth-sweep' } }));
         }
-        if (!rb.firedBurst && rb.el >= 7.3) {
+        if (!rb.firedBurst && rb.el >= 20.6) {
           rb.firedBurst = true;
           try { this.launchGrandSalvo(); } catch (_) {}
           window.dispatchEvent(new CustomEvent('astral-ritual-sound', { detail: { kind: 'rebirth-burst' } }));
         }
-        if (!rb.firedWords && rb.el >= 11.2) {
+        if (!rb.firedWords && rb.el >= 21.0) {
           rb.firedWords = true;
           this.playBlessings(['涅槃重生', '平安归来']);
         }
-        if (rb.el > 20) {
+        if (rb.el > 27.5) {
           this.rebirthRitual = null;
         }
       }
@@ -3662,13 +3712,19 @@ window.AstralEngine = (function () {
     _pushRitualParticles(push, th) {
       const t = this.time;
       const cam = this.camPos;
-      const fwd = this._screenToRay(0, 0);
-      // Camera right & up basis for upright billboard placement
+      const rawFwd = this._screenToRay(0, 0);
+      const fl = Math.hypot(rawFwd[0], rawFwd[1], rawFwd[2]) || 1;
+      const fwd = [rawFwd[0] / fl, rawFwd[1] / fl, rawFwd[2] / fl];
+      // Strictly orthonormal camera basis so billboards never stretch or skew
       let rx = -fwd[2], rz = fwd[0];
       const rl = Math.hypot(rx, rz) || 1;
       rx /= rl; rz /= rl;
       const right = [rx, 0, rz];
-      const up = [-rz * fwd[1], rz * fwd[0] - rx * fwd[2], rx * fwd[1]];
+      const up = [
+        right[1] * fwd[2] - right[2] * fwd[1],
+        right[2] * fwd[0] - right[0] * fwd[2],
+        right[0] * fwd[1] - right[1] * fwd[0]
+      ];
       const gold = th.yearColor;
       const aurA = th.auroraA, aurB = th.auroraB, aurC = th.auroraC;
       // Compute horizontal px-per-world at tree depth so flying creatures stay on-screen on portrait phones
@@ -3677,50 +3733,51 @@ window.AstralEngine = (function () {
       const pxPerWorld = (wpA && wpB && Math.abs(wpB.x - wpA.x) > 4) ? Math.abs(wpB.x - wpA.x) : 70;
       const xzFit = Math.min(1, (window.innerWidth * 0.31) / (pxPerWorld * 4.7));
 
-      // ---------- 0. Mobile Secret Starlight Ring Markers (native star particles, non-DOM) ----------
-      if (window.innerWidth <= 900) {
-        const info = this._getSecretHotspots();
-        for (const sp of info.spots) {
-          if (typeof sp.wx !== 'number') continue;
-          const halfH = sp.D / (this.projMat[5] || 2.4);
-          const wpp = (2 * halfH) / window.innerHeight;
-          const rad = sp.ringPx * wpp;
-          const pulse = 0.55 + 0.35 * Math.sin(t * 2.6 + (sp.rebirthColor ? 1.8 : 0));
-          const col = sp.rebirthColor ? aurB : gold;
-          for (let k = 0; k < 22; k++) {
-            const a = (k / 22) * Math.PI * 2 + t * (sp.rebirthColor ? -0.35 : 0.35);
-            push(sp.wx + Math.cos(a) * rad, sp.wy + Math.sin(a) * rad, sp.wz, col[0] * 1.2, col[1] * 1.2, col[2] * 1.2, 0.55 + pulse * 0.45, 0.11, 2.0, k);
-          }
-          push(sp.wx, sp.wy, sp.wz, col[0] * 1.35, col[1] * 1.35, col[2] * 1.35, 0.5 + pulse * 0.5, 0.2, 2.0, t);
-        }
-      }
-
-      // ---------- A. Starlight Blessing Phrases (form -> breathe -> stardust dissolve) ----------
+      // ---------- A. Starlight Whisper Phrases (delicate two-line stardust + faint constellation arc) ----------
       if (this.blessItem) {
         const b = this.blessItem;
         const W = window.innerWidth, H = window.innerHeight;
         const mobile = W <= 900;
         const letterEl = document.getElementById('letter-stage');
         const covering = !!(letterEl && letterEl.classList.contains('visible') && !letterEl.classList.contains('ritual-hide'));
-        const anchorX = W * (mobile ? 0.5 : 0.53);
-        let anchorY = H * 0.12;
-        if (mobile) {
-          anchorY = covering ? Math.min(H * 0.72, letterEl.getBoundingClientRect().bottom + 64) : H * 0.128;
+        const D = 12.4;
+        const wppX = (2 * (D / (this.projMat[0] || 3.2))) / W;
+        const wppY = (2 * (D / (this.projMat[5] || 2.4))) / H;
+        const aspect = b.points[0] ? b.points[0].aspect : 0.26;
+
+        const anchorX = W * (mobile ? 0.5 : 0.52);
+        // Size width so two-line whisper always sits cleanly between top HUD and tree crown star
+        let targetWidthPx = b.soft ? (mobile ? W * 0.62 : Math.min(340, W * 0.25)) : (mobile ? W * 0.7 : Math.min(380, W * 0.28));
+        let halfWidthWorld = (targetWidthPx * 0.5) * wppX;
+        let halfHeightWorld = halfWidthWorld * aspect;
+
+        let anchorY;
+        if (covering) {
+          anchorY = mobile ? Math.min(H * 0.72, letterEl.getBoundingClientRect().bottom + 66) : H * 0.145;
+        } else {
+          const cp = this._worldToScreen(0, 7.32, 0);
+          const crownY = cp ? cp.y : H * 0.2;
+          const halfHPx = halfHeightWorld / wppY;
+          // Bottom of text + arc (arc adds ~24px below) must stay >= 26px above crown star, and top >= 58px
+          let centerY = (crownY - 52) - halfHPx;
+          if (centerY - halfHPx < 58) {
+            const availH = Math.max(46, (crownY - 52) - 58);
+            const scale = availH / Math.max(1, 2 * halfHPx);
+            halfWidthWorld *= scale;
+            halfHeightWorld *= scale;
+            targetWidthPx *= scale;
+            const newHalfPx = halfHeightWorld / wppY;
+            centerY = (crownY - 52) - newHalfPx;
+          }
+          anchorY = centerY;
         }
+
         const ndcX = (anchorX / W) * 2 - 1;
         const ndcY = 1 - (anchorY / H) * 2;
         const ray = this._screenToRay(ndcX, ndcY);
-        const D = 12.4;
         const cx = cam[0] + ray[0] * D, cy = cam[1] + ray[1] * D, cz = cam[2] + ray[2] * D;
-        const halfHWorld = D / (this.projMat[5] || 2.4);
-        const wppY = (2 * halfHWorld) / H;
-        const wppX = (2 * (D / (this.projMat[0] || 3.2))) / W;
-        const targetWidthPx = mobile ? (covering ? W * 0.68 : W * 0.78) : Math.min(400, W * 0.3);
-        const halfWidthWorld = (targetWidthPx * 0.5) * wppX;
-        const halfHeightWorld = halfWidthWorld * (b.points[0] ? b.points[0].aspect : 0.26);
 
         const inDur = b.inDur, holdDur = b.holdDur, outDur = b.outDur;
-        const total = inDur + holdDur + outDur;
 
         for (let i = 0; i < b.points.length; i++) {
           const p = b.points[i];
@@ -3731,41 +3788,57 @@ window.AstralEngine = (function () {
           if (b.el < inDur) {
             const k = b.el / inDur;
             const e = 1 - Math.pow(1 - k, 3);
-            const spread = (1 - e) * 3.4;
+            // Gentle inward gather (not explosive fly-in)
+            const spread = (1 - e) * 1.9;
             ox = lx + p.sx * spread;
-            oy = ly + p.sy * spread * 0.65 - (1 - e) * 0.6;
-            oz = p.sz * spread * 0.7;
-            alpha = Math.min(1, b.el / 0.55);
-            sizeMul = 0.55 + 0.45 * e;
+            oy = ly + p.sy * spread * 0.6 - (1 - e) * 0.35;
+            oz = p.sz * spread * 0.6;
+            alpha = Math.min(1, b.el / (inDur * 0.6));
+            sizeMul = 0.7 + 0.3 * e;
           } else if (b.el < inDur + holdDur) {
-            const ht = b.el - inDur;
-            oy = ly + Math.sin(t * 1.4 + p.phase) * 0.035;
-            oz = Math.sin(t * 0.9 + p.nx * 2.5) * 0.08;
-            alpha = 0.86 + 0.12 * Math.sin(t * p.twinkle + p.phase);
-            sizeMul = 1.0 + 0.08 * Math.sin(t * 2.2 + p.phase);
+            oy = ly + Math.sin(t * 0.9 + p.phase) * 0.022;
+            oz = Math.sin(t * 0.7 + p.nx * 2.5) * 0.05;
+            alpha = 0.78 + 0.18 * Math.sin(t * p.twinkle + p.phase);
+            sizeMul = 1.0;
           } else {
             const k = Math.min(1, (b.el - inDur - holdDur) / outDur);
-            const ke = Math.pow(k, 1.45);
-            const spread = ke * 3.2;
-            ox = lx + p.sx * spread;
-            // Starlight drift: mix of gentle rising stardust and slowly falling sparkles
-            oy = ly + (p.sy * 0.5 + (p.mix > 0.45 ? 0.9 : -0.85)) * ke * 2.3;
-            oz = p.sz * spread * 0.8;
-            alpha = Math.pow(1 - k, 1.45) * 0.95;
-            sizeMul = 1.0 - k * 0.35;
+            const ke = Math.pow(k, 1.5);
+            // Quiet upward stardust breeze drift with sideways float
+            ox = lx + p.sx * ke * 1.35 + ke * 0.55;
+            oy = ly + (0.6 + p.sy * 0.45) * ke * 2.1;
+            oz = p.sz * ke * 1.2;
+            alpha = Math.pow(1 - k, 1.6) * 0.92;
+            sizeMul = 1.0 - k * 0.3;
           }
 
-          const tw = 0.78 + 0.22 * Math.sin(t * p.twinkle + p.phase);
-          const sweep = 1.0 + 0.35 * Math.exp(-Math.pow((lx - Math.sin(t * 1.3) * 1.6) * 1.4, 2.0));
+          const tw = 0.82 + 0.18 * Math.sin(t * p.twinkle + p.phase);
           const wx = cx + right[0] * ox + up[0] * oy + fwd[0] * oz;
           const wy = cy + right[1] * ox + up[1] * oy + fwd[1] * oz;
           const wz = cz + right[2] * ox + up[2] * oy + fwd[2] * oz;
 
+          // Soft champagne gold blended slightly with icy moonlight so it feels celestial, not neon-banner
+          const cr = gold[0] * 0.8 + 0.2, cg = gold[1] * 0.8 + 0.2, cb = gold[2] * 0.8 + 0.2;
           push(
             wx, wy, wz,
-            gold[0] * tw * sweep, gold[1] * tw * sweep, gold[2] * tw * sweep,
-            alpha * tw, p.size * sizeMul * (mobile ? 1.22 : 1.0), p.type, p.phase
+            cr * tw, cg * tw, cb * tw,
+            alpha * tw * 0.88, p.size * sizeMul * (mobile ? 0.86 : 0.92), p.type, p.phase
           );
+        }
+
+        // Subtle constellation arc sweeping softly beneath the whisper + 2 tiny end stars
+        const arcAlpha = b.el < inDur ? (b.el / inDur) : (b.el < inDur + holdDur ? 1 : Math.max(0, 1 - (b.el - inDur - holdDur) / outDur));
+        if (arcAlpha > 0.01) {
+          const arcYBase = -halfHeightWorld - (mobile ? 0.22 : 0.2);
+          const arcSpan = halfWidthWorld * 1.18;
+          for (let k = 0; k <= 28; k++) {
+            const u = k / 28;
+            const ax = (u * 2 - 1) * arcSpan;
+            const ay = arcYBase + Math.sin(u * Math.PI) * (-0.14);
+            // Staggered twinkle reveal from left to right
+            const reveal = Math.max(0, Math.min(1, (b.el - u * 0.6) / 0.8));
+            const a = arcAlpha * reveal * (0.25 + 0.2 * Math.sin(t * 2.2 + k));
+            push(cx + right[0] * ax, cy + up[1] * ay, cz + fwd[2] * 0.05, gold[0], gold[1], gold[2], a, k === 0 || k === 28 ? 0.11 : 0.036, k === 0 || k === 28 ? 2.0 : 0.0, k);
+          }
         }
       }
 
@@ -3794,155 +3867,113 @@ window.AstralEngine = (function () {
           }
         }
 
-        // Phase 2 & 3 shared wings template (sacrifice at 3..7.4s, rebirth at 7.2..14.8s)
-        if ((el >= 3.0 && el < 7.5) || (el >= 7.1 && el < 15.0)) {
-          const isReborn = el >= 7.1;
+        // Sacrifice Wings (3.0 -> 8.6s): unfold, ascend, then dissolve into starlight butterflies
+        if (el >= 3.0 && el < 8.6) {
           const pts = this._sampleShapeTemplate('wingTemplate', 680, 300, 4, drawRitualWings);
-          const startT = isReborn ? 7.1 : 3.0;
-          const endT = isReborn ? 15.0 : 7.5;
-          const lt = el - startT;
-          const life = endT - startT;
-          const unfurl = smoothstep(0, 1.4, lt);
-          const disperse = isReborn ? smoothstep(12.9, 15.0, el) : smoothstep(5.0, 7.5, el);
-          const flap = Math.sin(t * (isReborn ? 2.4 : 1.8)) * (isReborn ? 0.28 : 0.2);
-          const span = (isReborn ? 2.75 : 2.5) * (0.4 + 0.6 * unfurl);
-          const yCenter = (isReborn ? 6.95 : 6.55) + disperse * 2.0 + Math.sin(t * 1.1) * 0.07;
+          const lt = el - 3.0;
+          const unfurl = smoothstep(0, 1.35, lt);
+          const disperse = smoothstep(6.4, 8.6, el);
+          const flap = Math.sin(t * 2.0) * 0.24;
+          const span = 2.55 * (0.42 + 0.58 * unfurl);
+          const yCenter = 6.45 + disperse * 1.9 + Math.sin(t * 1.1) * 0.06;
           const zCenter = 0.6;
 
           for (let i = 0; i < pts.length; i++) {
             const p = pts[i];
-            const fold = 1 - disperse * 0.15;
+            const fold = 1 - disperse * 0.16;
             const lx = p.nx * 2 * span * fold;
             let ly = p.ny * 2 * span * 0.44 * unfurl * fold;
-            // Wings flap around body axis (x tips move in y/z)
             ly += Math.abs(p.nx * 2) * flap * span * 0.35;
-            const lz = -Math.abs(p.nx) * 1.5 + p.sz * 0.15;
+            const lz = -Math.abs(p.nx) * 1.4 + p.sz * 0.15;
 
             let px = lx, py = ly, pz = lz;
             if (disperse > 0.001) {
               const d = disperse * disperse;
-              px += p.sx * d * 5.5;
-              py += (p.sy * 0.6 + 1.4) * d * 4.2;
-              pz += p.sz * d * 3.0;
+              px += p.sx * d * 5.2;
+              py += (p.sy * 0.6 + 1.2) * d * 3.8;
+              pz += p.sz * d * 2.8;
             }
 
-            const alpha = unfurl * Math.pow(1 - disperse, 1.35) * (0.72 + 0.28 * Math.sin(t * p.twinkle + p.phase));
-            // Gradient from warm gold body veins to aurora ice/cyan wing tips
+            const alpha = unfurl * Math.pow(1 - disperse, 1.3) * (0.74 + 0.26 * Math.sin(t * p.twinkle + p.phase));
             const tipMix = Math.min(1, Math.abs(p.nx) * 1.4);
-            const cr = lerp(gold[0], isReborn ? aurA[0] : aurB[0], tipMix * 0.65);
-            const cg = lerp(gold[1], isReborn ? aurA[1] : aurB[1], tipMix * 0.65);
-            const cb = lerp(gold[2], isReborn ? aurA[2] : aurB[2], tipMix * 0.65);
+            const cr = lerp(gold[0], aurA[0], tipMix * 0.55);
+            const cg = lerp(gold[1], aurA[1], tipMix * 0.55);
+            const cb = lerp(gold[2], aurA[2], tipMix * 0.55);
 
             const wx = right[0] * px + up[0] * py;
             const wy = up[1] * py;
             const wz = right[2] * px + up[2] * py;
-            push(wx, yCenter + wy, zCenter + pz + wz, cr * 1.3, cg * 1.3, cb * 1.35, alpha * 0.95, p.size * 1.22, p.type, p.phase);
+            push(wx, yCenter + wy, zCenter + pz + wz, cr * 1.25, cg * 1.25, cb * 1.3, alpha * 0.92, p.size * 1.15, p.type, p.phase);
           }
         }
 
-        // Sky light pillar at rebirth moment (6.9 -> 12.5s)
-        if (el >= 6.9 && el < 12.6) {
-          const env = smoothstep(6.9, 7.7, el) * (1 - smoothstep(10.5, 12.6, el));
-          for (let i = 0; i < 420; i++) {
+        // Sky light pillar (6.8 -> 13.2s) welcoming the reborn light
+        if (el >= 6.8 && el < 13.2) {
+          const env = smoothstep(6.8, 7.8, el) * (1 - smoothstep(11.0, 13.2, el));
+          for (let i = 0; i < 320; i++) {
             const seed = i * 1.6180339;
-            const yy = ((seed * 13.7 - t * 4.5) % 14 + 14) % 14;
-            const rr = (0.15 + 0.85 * ((i * 0.37) % 1)) * (0.55 + 0.45 * Math.sin(el * 2)) * 1.5;
-            const aa = seed + t * 0.4;
+            const yy = ((seed * 13.7 - t * 3.8) % 14 + 14) % 14;
+            const rr = (0.12 + 0.88 * ((i * 0.37) % 1)) * 1.25;
+            const aa = seed + t * 0.35;
             const x = Math.cos(aa) * rr;
             const z = Math.sin(aa) * rr * 0.6;
-            const tw = 0.6 + 0.4 * Math.sin(t * 8 + i);
-            push(x, yy, z, gold[0] * 1.25, gold[1] * 1.2, gold[2] * 1.15, env * tw * 0.85, 0.075, i % 4 === 0 ? 2.0 : 0.0, seed);
+            const tw = 0.6 + 0.4 * Math.sin(t * 7 + i);
+            push(x, yy, z, gold[0] * 1.2, gold[1] * 1.2, gold[2] * 1.12, env * tw * 0.62, 0.075, i % 5 === 0 ? 2.0 : 0.0, seed);
           }
         }
 
-        // Aurora starlight butterflies orbiting reborn tree (sampled silhouette particles, native aurora palette)
-        if (el >= 7.4 && el < 16.8) {
-          const env = smoothstep(7.4, 9.2, el) * (1 - smoothstep(14.8, 16.8, el));
-          const bPts = this._sampleShapeTemplate('butterflyTemplate', 120, 120, 5, drawRitualButterfly);
-          const palette = [aurA, aurB, aurC, gold];
-          const countB = window.innerWidth <= 900 ? 22 : 28;
-          for (let bIdx = 0; bIdx < countB; bIdx++) {
-            const ph = bIdx * 1.047;
-            const spd = 0.45 + (bIdx % 5) * 0.07;
-            const a = ph + (el - 7.4) * spd * (bIdx % 2 ? 1 : -1);
-            const r = (2.3 + (bIdx % 6) * 0.38 + Math.sin(t * 0.9 + ph) * 0.25) * xzFit;
-            const bx = Math.cos(a) * r;
-            const bz = Math.sin(a) * r * 0.82;
-            const by = 3.0 + (bIdx % 6) * 0.62 + Math.sin(t * 1.6 + ph) * 0.3;
-            const col = palette[bIdx % palette.length];
-            const flap = 0.32 + 0.68 * Math.abs(Math.sin(t * 11 + ph));
-            const bScale = (0.42 + (bIdx % 3) * 0.06) * (0.85 + 0.15 * flap);
-
+        // ---------- B3. Aurora Starlight Butterflies (7.8 -> 21.8s) ----------
+        if (el >= 7.8 && el < 21.8) {
+          const env = smoothstep(7.8, 9.4, el) * (1 - smoothstep(19.0, 21.8, el));
+          const bPts = this._sampleShapeTemplate('butterflyTemplate', 210, 160, 3, drawRitualButterfly);
+          const aspectB = bPts[0] ? bPts[0].aspect : 0.76;
+          const W = window.innerWidth, H = window.innerHeight;
+          const Db = 12.6;
+          const halfH = Db / (this.projMat[5] || 2.36);
+          const halfW = halfH * (W / H);
+          const mobile = W <= 900;
+          // Screen-normalized anchor spots framing the tree without overlapping 2026 or heart nebula
+          const anchors = mobile ? [
+            [0.13, 0.27], [0.86, 0.25], [0.14, 0.43], [0.86, 0.42], [0.13, 0.58], [0.86, 0.57], [0.8, 0.14]
+          ] : [
+            [0.11, 0.22], [0.2, 0.40], [0.11, 0.56], [0.21, 0.64],
+            [0.9, 0.20], [0.84, 0.38], [0.9, 0.55], [0.8, 0.64],
+            [0.68, 0.15]
+          ];
+          const halfSpanB = mobile ? halfW * 0.068 : halfW * 0.043;
+          for (let bIdx = 0; bIdx < anchors.length; bIdx++) {
+            const [ux, uy] = anchors[bIdx];
+            const ph = bIdx * 1.97;
+            // Gentle emergence from above, then small dreamy hovering around each spot (no crowding!)
+            const settle = smoothstep(7.8, 10.4, el);
+            const cxB = (ux - 0.5) * 2 * halfW + Math.sin(t * 0.8 + ph) * halfH * 0.022;
+            const cyB = (0.5 - uy) * 2 * halfH + Math.cos(t * 1.05 + ph) * halfH * 0.026 + (1 - settle) * 1.6;
+            // Wing beat: mostly open (0.84..1.0) with subtle vertical flutter so butterfly silhouette stays crisp
+            const open = 0.84 + 0.16 * (0.5 + 0.5 * Math.sin(t * 4.8 + ph));
+            const beatLift = Math.sin(t * 4.8 + ph) * 0.06 * halfSpanB;
+            const tilt = Math.sin(t * 1.2 + ph) * 0.12;
+            const ct = Math.cos(tilt), st = Math.sin(tilt);
+            const rX = right[0] * ct + up[0] * st, rY = right[1] * ct + up[1] * st, rZ = right[2] * ct + up[2] * st;
+            const uX = -right[0] * st + up[0] * ct, uY = -right[1] * st + up[1] * ct, uZ = -right[2] * st + up[2] * ct;
+            const isGold = bIdx % 4 !== 2; // mostly champagne gold, a couple icy cyan
             for (let k = 0; k < bPts.length; k++) {
               const bp = bPts[k];
-              const lx = bp.nx * 2 * bScale * flap;
-              const ly = bp.ny * 2 * bScale;
-              const wx = bx + right[0] * lx + up[0] * ly * 0.9;
-              const wy = by + up[1] * ly * 0.9 + bp.sz * 0.05;
-              const wz = bz + right[2] * lx + up[2] * ly * 0.9;
-              const isCore = Math.abs(bp.nx) < 0.08;
-              const c = isCore ? gold : col;
-              const tw = 0.8 + 0.2 * Math.sin(t * bp.twinkle + bp.phase);
-              push(wx, wy, wz, c[0] * 1.35, c[1] * 1.35, c[2] * 1.35, env * tw * 0.95, bp.size * 1.15, bp.type, bp.phase);
+              const lx = bp.nx * 2 * halfSpanB * open;
+              const ly = bp.ny * 2 * halfSpanB * aspectB + beatLift * Math.abs(bp.nx) * 2;
+              const lz = -Math.abs(bp.nx) * (1 - open) * halfSpanB * 1.6;
+              const px = cxB + lx, py = cyB + ly;
+              const wx = cam[0] + fwd[0] * (Db + lz) + right[0] * px + up[0] * py;
+              const wy = cam[1] + fwd[1] * (Db + lz) + right[1] * px + up[1] * py;
+              const wz = cam[2] + fwd[2] * (Db + lz) + right[2] * px + up[2] * py;
+              const isBody = Math.abs(bp.nx) < 0.035;
+              const c = isBody ? gold : (isGold ? (bp.mix < 0.22 ? aurB : gold) : aurA);
+              const cr = c[0] * 0.78 + 0.32, cg = c[1] * 0.78 + 0.31, cb = c[2] * 0.78 + 0.28;
+              const tw = 0.84 + 0.16 * Math.sin(t * bp.twinkle + bp.phase);
+              push(wx, wy, wz, cr, cg, cb, env * tw * 0.95, bp.size * 0.95, bp.type, bp.phase);
             }
           }
         }
 
-        // Starlight manta swimming in aurora stardust (7.8 -> 17.2s)
-        if (el >= 7.8 && el < 17.2) {
-          const env = smoothstep(7.8, 9.6, el) * (1 - smoothstep(15.0, 17.2, el));
-          const mPts = this._sampleShapeTemplate('mantaTemplate', 320, 260, 4, drawRitualManta);
-          const lt = el - 7.8;
-          const ang = -Math.PI * 0.6 + lt * 0.42;
-          const R = 4.7 * xzFit;
-          const mx = Math.cos(ang) * R, mz = Math.sin(ang) * R * 0.75 - 0.2;
-          const my = (window.innerWidth <= 900 ? 4.4 : 5.1) + Math.sin(lt * 0.9) * 0.35;
-          // Tangent direction of ellipse path for heading
-          const tx = -Math.sin(ang), tz = Math.cos(ang) * 0.78;
-          const tl = Math.hypot(tx, tz) || 1;
-          const fx = tx / tl, fz = tz / tl;
-          // Wingspan perpendicular to both travel direction and camera sightline -> full broad silhouette visible
-          const sight = this._screenToRay(0, 0);
-          // cross([fx,0,fz], sight) gives horizontal-ish wingspan facing viewer
-          let wvx = fz * sight[1] - 0, wvy = fx * sight[2] - fz * sight[0], wvz = 0 - fx * sight[1];
-          // Simpler & stable: blend horizontal right normal with camera right so it never degenerates
-          const flatRx = -fz, flatRz = fx;
-          const camRx = this.camPos[2] - mz, camRz = -(this.camPos[0] - mx);
-          // Use cross(travel, upTowardCamera) for wing normal-free span vector
-          const toCamY = Math.max(0.25, this.camPos[1] - my + 7.5);
-          const toCamLen = Math.hypot(this.camPos[0] - mx, toCamY, this.camPos[2] - mz) || 1;
-          const vdx = (this.camPos[0] - mx) / toCamLen, vdy = toCamY / toCamLen, vdz = (this.camPos[2] - mz) / toCamLen;
-          // cross(travel=(fx,0,fz), view=(vdx,vdy,vdz))
-          let crx = -fz * vdy, cry = fz * vdx - fx * vdz, crz = fx * vdy;
-          const crl = Math.hypot(crx, cry, crz) || 1;
-          crx /= crl; cry /= crl; crz /= crl;
-          const halfSpan = 1.85 * Math.min(1, xzFit + 0.25), halfLen = 1.6;
-
-          for (let i = 0; i < mPts.length; i++) {
-            const p = mPts[i];
-            const spanOff = p.nx * 2 * halfSpan;
-            const along = p.ny * 2 * halfLen;
-            const flapY = Math.sin(t * 2.5 - Math.abs(p.nx) * 2.2) * Math.abs(p.nx) * 1.15;
-            const wx = mx + crx * spanOff + fx * along;
-            const wz = mz + crz * spanOff + fz * along;
-            const wy = my + cry * spanOff + flapY * 0.65 - Math.max(0, -p.ny - 0.35) * 0.35;
-            // Dissolve trail: manta particles trail softly toward tail
-            const col = p.mix < 0.35 ? gold : (p.mix < 0.7 ? aurB : aurA);
-            const tw = 0.72 + 0.28 * Math.sin(t * p.twinkle + p.phase);
-            push(wx, wy, wz, col[0] * 1.35, col[1] * 1.35, col[2] * 1.35, env * tw * 0.98, p.size * 1.28, p.type, p.phase);
-          }
-
-          // Manta glowing light ribbon wake (trailing comet dust)
-          for (let j = 0; j < 60; j++) {
-            const backAng = ang - (j / 60) * 0.62;
-            const bx = Math.cos(backAng) * R;
-            const bz = Math.sin(backAng) * R * 0.78 - 0.4;
-            const by = (window.innerWidth <= 900 ? 4.4 : 5.1) + Math.sin((lt - (j / 60) * 1.4) * 0.9) * 0.35;
-            const fade = 1 - j / 60;
-            const wob = Math.sin(t * 3 + j) * 0.12;
-            push(bx + wob, by + wob - 0.35, bz, gold[0], gold[1], gold[2], env * fade * fade * 0.7, 0.08 * fade + 0.03, 2.0, j);
-          }
-        }
       }
     }
 
@@ -4843,7 +4874,14 @@ window.AstralEngine = (function () {
         push(c.x, c.y, c.z, c.r * 1.25, c.g * 1.25, c.b * 1.25, fade * 0.85, c.size, c.type, c.phase);
       }
 
+      const stageBgCount = idx;
       this._pushRitualParticles(push, th);
+      if (this.rebirthRitual) {
+        const elD = this.rebirthRitual.el;
+        const bgHush = smoothstep(6.8, 9.2, elD) * (1 - smoothstep(20.0, 21.6, elD));
+        const dimF = 1 - 0.78 * bgHush;
+        for (let j = 0; j < stageBgCount; j++) buf[j * 10 + 6] *= dimF;
+      }
 
       this.totalParticleCount = idx;
       const gl = this.gl;
@@ -4859,12 +4897,20 @@ window.AstralEngine = (function () {
 
       const th = this.curTheme;
       // Whisper-soft ambient aurora while awaiting ignition -> full breathtaking curtains after click!
-      const auroraIntensity = this.ignited
+      let auroraIntensity = this.ignited
         ? (0.16 + 0.84 * smoothstep(1.2, 6.8, this.seqTime))
         : 0.16;
-      const treeGlow = this.ignited
+      let hushR = 0;
+      if (this.rebirthRitual) {
+        // Let the aurora bow back into deep ink-teal night while Kun takes the stage, then bloom bright for fireworks
+        const elR = this.rebirthRitual.el;
+        hushR = smoothstep(7.0, 9.4, elR) * (1 - smoothstep(19.6, 21.4, elR));
+        auroraIntensity *= (1 - 0.86 * hushR);
+      }
+      let treeGlow = this.ignited
         ? (0.18 + 0.82 * smoothstep(1.8, 8.6, this.seqTime))
         : 0.18;
+      treeGlow *= (1 - 0.45 * hushR);
 
       // ==== PASS 1: HDR SCENE FBO ====
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.scene.fbo);
@@ -5313,14 +5359,9 @@ window.AstralEngine = (function () {
       beginRitualLetterHide();
       engine.playBlessings(words);
     }
-    function runSecretRebirth() {
-      if (engine.rebirthRitual && engine.rebirthRitual.el < 20) return;
-      beginRitualLetterHide();
-      engine.startRebirth();
-    }
     window.addEventListener('astral-run-ritual', (e) => {
       const kind = e.detail && e.detail.kind;
-      if (kind === 'bless') runSecretBlessings(); else if (kind === 'rebirth') runSecretRebirth();
+      if (kind === 'bless') runSecretBlessings();
     });
 
     // Ritual sound bridge from Engine events (unlocked in user gesture context via safeAudio)
@@ -5332,7 +5373,7 @@ window.AstralEngine = (function () {
         if (!window.AstralAudio.enabled) window.AstralAudio.setEnabled(true);
         btnSound.classList.toggle('active', window.AstralAudio.enabled);
         if (kind === 'bless-chime') {
-          window.AstralAudio.playBlessingChime((e.detail && e.detail.variant) || 0);
+          window.AstralAudio.playBlessingChime((e.detail && e.detail.variant) || 0, !!(e.detail && e.detail.soft));
         } else if (kind === 'rebirth-start') {
           window.AstralAudio.playSkyMelody();
         } else if (kind === 'rebirth-sweep') {
@@ -5348,6 +5389,16 @@ window.AstralEngine = (function () {
     // One-time gentle hint after letter reveals so Doudou can find the two secret hotspots
     let secretHintShown = false;
     setInterval(() => {
+      const elGreet = document.getElementById('greeting-stage');
+      if (elGreet) {
+        if (engine.rebirthRitual) elGreet.classList.add('ritual-hide');
+        else elGreet.classList.remove('ritual-hide');
+      }
+      if (engine.rebirthRitual && elLetterStage && !elLetterStage.classList.contains('ritual-hide')) {
+        ritualState.letterHidden = true;
+        ritualState.userInterrupted = false;
+        elLetterStage.classList.add('ritual-hide');
+      }
       if (ritualState.letterHidden && elLetterStage) {
         const busy = !!engine.blessItem || engine.blessQueue.length > 0 || !!engine.rebirthRitual;
         if (!busy) {
@@ -5361,7 +5412,7 @@ window.AstralEngine = (function () {
         secretHintShown = true;
         clearInterval(secretHintTimer);
         setTimeout(() => {
-          showToast(window.innerWidth <= 900 ? '小秘密：圣诞树两侧的小星环，左边藏祝福、右边藏重生 ✦' : '小秘密：点树顶的星星有星光祝福，点右边的爱心星云有重生彩蛋 ✦', 5600);
+          showToast(window.innerWidth <= 900 ? '小秘密：轻点画面左侧藏星光祝福 ✦' : '小秘密：点树顶的星星有星光祝福 ✦', 5600);
         }, 2600);
       }
     }, 300);
@@ -5415,8 +5466,6 @@ window.AstralEngine = (function () {
         btnScatter.click();
       } else if (key === 'b') {
         runSecretBlessings();
-      } else if (key === 'n') {
-        runSecretRebirth();
       } else if (key === 'escape') {
         if (document.body.classList.contains('hud-hidden')) toggleHud();
       }
